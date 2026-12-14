@@ -101,6 +101,7 @@ How this works in detail: [docs/DESIGN.md](docs/DESIGN.md).
 | `--health` (`SRT_SPLICE_HEALTH`) | `127.0.0.1:9001` (image: `0.0.0.0:9001`) | HTTP health endpoint for probes, `off` to disable. Internal network only. |
 | `--max-mss` (`SRT_SPLICE_MAX_MSS`) | no cap | Cap the MSS granted to callers (76–1500), e.g. 1450 on a VXLAN pod network. See [MTU](docs/DEPLOYMENT.md#mtu). |
 | `--no-fingerprint` | off | Without a stated direction, do not guess the caller's SRT implementation. |
+| `--no-rate-limit` (`SRT_SPLICE_NO_RATE_LIMIT=1`) | off | Turn off the handshake rate limit, e.g. for load tests from one host. See [Abuse protection](docs/DESIGN.md#abuse-protection). |
 | `-v` | off | Log per-session stats every 5 s. |
 
 A command-line option wins over its environment variable.
@@ -116,14 +117,19 @@ Running it in Kubernetes, Docker and behind NAT: [docs/DEPLOYMENT.md](docs/DEPLO
 
 Strom dials the relay itself when an SRT block's `srt_uri` is
 `srt+relay://<id>?passphrase=…` and Strom is started with
-`STROM_SRT_RELAY=<public host>:9000`, the relay's public address. Strom dials
-it and shows it to the outside party as the place to connect. When Strom runs
-next to the relay (same cluster or network), also set
+`STROM_SRT_RELAY_PUBLIC=<public host>:9000`, the relay's public address. Strom
+dials it and shows it to the outside party as the place to connect. When Strom
+runs next to the relay (same cluster or network), also set
 `STROM_SRT_RELAY_INTERNAL=<internal host>:9000`: Strom then dials that
 address instead, and still shows the public one. This avoids hairpin NAT
-through the load balancer. The GUI has a
-"Publish via SRT relay" button that generates the id and the passphrase.
-This is added in [Eyevinn/strom#1258](https://github.com/Eyevinn/strom/pull/1258).
+through the load balancer. In an SRT block, the GUI's "Relay" connection type
+generates the id and the passphrase.
+
+More relays by name (`srt+relay://<id>@<name>`, `STROM_SRT_RELAYS`) and the
+config file form (`[relays.srt.<name>]`): Strom's
+[SRT_RELAY.md](https://github.com/Eyevinn/strom/blob/main/docs/SRT_RELAY.md).
+Added in [Eyevinn/strom#1262](https://github.com/Eyevinn/strom/pull/1262)
+(Strom 0.8.2).
 
 ## Security
 
@@ -133,10 +139,20 @@ This is added in [Eyevinn/strom#1258](https://github.com/Eyevinn/strom/pull/1258
 - **Use a passphrase.** Encryption runs end to end between the two callers.
   Without the passphrase, an intruder with the right streamid gets no usable
   data.
+- **A passphrase protects the content, not the session.** Someone who
+  knows the streamid can still take the other end before the real caller
+  does, or keep the streamid busy, and so deny the session. They cannot
+  read or alter the media. Keep streamids as secret as passphrases.
 - The relay sees what SRT carries in clear text: sequence numbers, packet
-  and byte counts, and the streamid.
-- There is no authentication, access policy or rate limit in the relay.
-  Keep the health port off the public network.
+  and byte counts, and the streamid. Anyone on the path sees the streamid
+  too.
+- Handshakes are rate limited per source network and in total, with limits
+  far above what legitimate callers send, even many behind one NAT. Waiting
+  callers are capped per network and in total. Packets from a session's
+  address that are not addressed to its peer are dropped. See
+  [Abuse protection](docs/DESIGN.md#abuse-protection).
+- There is no authentication or access policy in the relay. Keep the
+  health port off the public network.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
